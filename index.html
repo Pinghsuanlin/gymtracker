@@ -63,6 +63,7 @@ header.top h1{font-family:var(--num);font-weight:700;font-size:28px;line-height:
 .lasttime{font-size:14px;color:var(--muted)}
 .tip{margin:6px 12px 0;padding:8px 10px;border-radius:10px;font-size:14px;background:var(--sunk)}
 .tip.up{background:color-mix(in srgb,var(--good) 16%,var(--surface));color:var(--ink)}
+details.phase{border-top:1px solid var(--line);padding:4px 0}details.phase summary{cursor:pointer;min-height:48px;display:flex;flex-direction:column;justify-content:center}details.phase ul{margin:6px 0 10px;padding-left:20px}details.phase p{margin:4px 0 8px;font-size:15px}
 details.cues{margin:6px 12px 0;font-size:14px;color:var(--muted)}
 details.cues summary{cursor:pointer;color:var(--ink);font-weight:600;min-height:32px;display:flex;align-items:center}
 .sets{padding:8px 12px 12px;display:grid;gap:8px}
@@ -715,7 +716,7 @@ const imgMem={};
 function cachedImg(name){ return name ? imgMem[imgKey(name)] : null; }
 
 /* ========= DATA (cached per user for offline use) ========= */
-const store = { routines:null, routinesSha:null, logs:[], body:[], profile:{}, synced:null, error:null, photos:{}, libExtra:[] };
+const store = { routines:null, routinesSha:null, logs:[], body:[], profile:{}, plan:null, synced:null, error:null, photos:{}, libExtra:[] };
 function cacheKey(k){ return `gt_${cfg.owner}_${cfg.repo}_${cfg.user}_${k}`; }
 /* ---- IndexedDB: the offline copy (much more room than localStorage; falls back to it if unavailable) ---- */
 const IDB=(()=>{ let dbp=null;
@@ -736,6 +737,7 @@ async function loadCache(){
   store.routinesSha = (await get("routinesSha")) ?? null;
   store.body = (await get("body")) ?? [];
   store.profile = (await get("profile")) ?? {};
+  store.plan = (await get("plan")) ?? null;
   store.synced = (await get("synced")) ?? null;
   store.photos = (await get("photos")) ?? {};
   store.libExtra = (await get("libExtra")) ?? [];
@@ -745,7 +747,7 @@ async function loadCache(){
   if(oldLogs!=null && idb) LS.del(cacheKey("logs"));
 }
 function saveCache(){
-  const snap={routines:store.routines, routinesSha:store.routinesSha, body:store.body, profile:store.profile, synced:store.synced, photos:store.photos, libExtra:store.libExtra}; const files=FC, rk=repoKey(), ck=k=>cacheKey(k);
+  const snap={routines:store.routines, routinesSha:store.routinesSha, body:store.body, profile:store.profile, plan:store.plan||null, synced:store.synced, photos:store.photos, libExtra:store.libExtra}; const files=FC, rk=repoKey(), ck=k=>cacheKey(k);
   (async()=>{ const idb=await IDB.ok(); for(const [k,v] of Object.entries(snap)){ if(idb) await IDB.set(ck(k),v); else LS.set(ck(k),v); } if(idb) await IDB.set(rk, files); else LS.set(rk, files); })();
 }
 function queueKey(){ return cacheKey("queue"); }
@@ -767,8 +769,9 @@ async function sync(){
   const p=paths(cfg.user);
   try{
     await flushQueue();
-    const [rt, bd, pp, pf, lj, imgs] = await Promise.all([ghGet(p.routines), ghGet(p.body), ghGet("people.json"), ghGet(`profile/${cfg.user}.json`), ghGet("library.json").catch(()=>null), ghList("images").catch(()=>null)]);
+    const [rt, bd, pp, pf, lj, imgs, pl] = await Promise.all([ghGet(p.routines), ghGet(p.body), ghGet("people.json"), ghGet(`profile/${cfg.user}.json`), ghGet("library.json").catch(()=>null), ghList("images").catch(()=>null), ghGet(`plans/${cfg.user}.json`).catch(()=>undefined)]);
     await fetchLogs(cfg.user);
+    if(pl!==undefined){ try{ store.plan=pl?JSON.parse(pl.text):null; }catch(e){ store.plan=null; } }
     if(pf){ try{ store.profile=JSON.parse(pf.text)||{}; }catch(e){} }
     if(lj){ try{ const j=JSON.parse(lj.text); store.libExtra=Array.isArray(j)?j:(j.exercises||[]); }catch(e){} }
     if(imgs){ store.photos=Object.fromEntries(imgs.filter(x=>x.type==="file").map(x=>[x.name,x.sha])); }
@@ -850,10 +853,10 @@ function renderHome(){
   ${userSwitch()}
   <p class="status ${store.error?"bad":""}">${store.error?esc(store.error):(store.synced?`Synced with GitHub ${niceDate(store.synced.slice(0,10))}`:"Not synced yet")}${q?` · ${q} workout${q>1?"s":""} waiting to upload`:""}</p>
   ${tokenBanner()}
-  ${(()=>{ if(!store.routines) return ""; const ps=planState(); return `<p class="planline">Week ${ps.week} · ${esc(ps.stage.name)} · ${esc(ps.stage.zh)}${ps.active?" · lighter week":""}</p>${planBanners(ps)}`; })()}
+  ${(()=>{ if(!store.routines) return ""; const ps=planState(); return `<p class="planline">${esc(planLabel(ps))}${ps.active?" · lighter week":""}</p>${planBanners(ps)}`; })()}
   ${days.length? `<div class="days">${days.map(d=>{ const last=lastDateForDay(d.id); return `<button class="day ${d.when===wd?"today":""}" data-go="day/${d.id}"><span class="when">${esc(d.when||"")}</span><span><span class="name">${esc(d.name)}</span><br><span class="zh">${esc(d.zh||"")} · ${d.exercises.length} exercise${d.exercises.length>1?"s":""}</span></span><span class="last">${last?"Last<br>"+niceDate(last):"Not done<br>yet"}</span></button>`; }).join("")}</div>`
    : `<p class="empty">No routine loaded. Check Settings, then pull to refresh.</p>`}
-  <div class="links"><button class="btn" data-go="progress">Progress</button><button class="btn" data-go="body">Body check-in</button><button class="btn" data-go="edit">Edit routines</button></div>`;
+  <div class="links"><button class="btn" data-go="progress">Progress</button><button class="btn" data-go="body">Body check-in</button><button class="btn" data-go="edit">Edit routines</button></div>${planOverviewHTML()}`;
 }
 /* The last session strictly before a given date (so backdated workouts compare with the right one). */
 function lastBefore(exId, date){ return sessionsFor(store.logs, exId).find(s=>s.date<date) || null; }
@@ -910,6 +913,7 @@ function runGuide(ex){
   const st = typeof planState==="function" && store.routines ? planState().stage : null;
   if(ex.mode==="intervals"){ const n=ex.target||6, tot=10+n*3+5;
     return `10 min easy warm-up → ${n} × (1 min fast + 2 min easy) → 5 min easy. About ${tot} min in total. “Fast” is about 7–8 out of 10 effort: quick but controlled, not a sprint. Flat ground is best.`; }
+  const wk=kmFor(ex, draft?draft.date:undefined); if(wk) return `${ex.cues} About ${Math.round(wk*7.3/5)*5} min.`;
   return `Easy pace: you can talk in full sentences (roughly 60–70% of your maximum heart rate). Target ${ex.target||30} min${st?` (${st.name})`:""}. Short walking breaks are fine; a steady easy pace matters more than speed.`;
 }
 function runCard(ex, last, done){
@@ -924,10 +928,10 @@ function runCard(ex, last, done){
     <details class="cues" open><summary>How to run it</summary>${esc(runGuide(ex))}</details>
     ${done.length?`<p class="saved">✓ Saved: ${esc(done.map(x=>[x.km?`${String(x.km).replace(".",",")} km`:"",x.seconds?fmtDuration(x.seconds):""].filter(Boolean).join(" in ")).join(", "))} <button class="linkbtn" data-go="editlog/${encodeURIComponent(ex.id)}/${draft.date}">Edit</button></p>`:""}
     ${done.length&&!s?`<p style="margin:4px 12px 12px"><button class="btn small" data-act="addset" data-ex="${esc(ex.id)}">+ Log another run</button></p>`:""}
-    ${s?`<div class="sets"><div class="row3">${field("km","Distance (km)",s.km||"",lastS&&lastS.km?String(lastS.km).replace(".",","):"5")}${field("time","Time (min or mm:ss)",s.seconds?fmtDuration(s.seconds):"",lastS&&lastS.seconds?fmtDuration(lastS.seconds):String(ex.target||30)+":00","text")}${field("hr","Avg heart rate",s.hr||"","optional","numeric")}</div>
+    ${s?`<div class="sets"><div class="row3">${field("km","Distance (km)",s.km||"",lastS&&lastS.km?String(lastS.km).replace(".",","):String(kmFor(ex,draft.date)||5).replace(".",","))}${field("time","Time (min or mm:ss)",s.seconds?fmtDuration(s.seconds):"",lastS&&lastS.seconds?fmtDuration(lastS.seconds):String(ex.target||30)+":00","text")}${field("hr","Avg heart rate",s.hr||"","optional","numeric")}</div>
       ${ex.mode==="intervals"?`<div class="row3" style="margin-top:6px">${field("rounds","Rounds done",s.reps||"",lastS&&lastS.reps?lastS.reps:ex.target||6,"numeric")}<div></div><div></div></div>`:""}
       <p class="pace" id="pace_${esc(ex.id)}">${pace?`Pace <b>${esc(pace)}</b>`:"Pace appears when you enter distance and time."}</p>
-      <p style="margin:4px 0 0"><button class="btn small" data-act="rundone" data-ex="${esc(ex.id)}">✓ Done as planned (${ex.mode==="intervals"?`${ex.target||6} rounds, `:""}${ex.mode==="intervals"?10+(ex.target||6)*3+5:(ex.target||30)} min)</button></p></div>`:""}
+      <p style="margin:4px 0 0"><button class="btn small" data-act="rundone" data-ex="${esc(ex.id)}">✓ Done as planned (${ex.mode==="intervals"?`${ex.target||6} rounds, `:""}${kmFor(ex,draft.date)?kmText(kmFor(ex,draft.date)):`${ex.mode==="intervals"?10+(ex.target||6)*3+5:(ex.target||30)} min`})</button></p></div>`:""}
   </section>`;
 }
 function exerciseCard(ex){
@@ -977,6 +981,7 @@ function exerciseCard(ex){
   </section>`;
 }
 function targetText(ex){
+  const wk=isRun(ex)&&kmFor(ex, draft?draft.date:undefined); if(wk) return `This week: ${kmText(wk)}`;
   if(ex.mode==="cardio") return `${ex.target} min`;
   if(ex.mode==="intervals") return `${ex.target} rounds`;
   if(ex.mode==="time") return countMode(ex)==="reps" ? `${ex.sets} sets · reps` : `${ex.sets} × ${ex.repMin}–${ex.repMax} s`;
@@ -1161,9 +1166,24 @@ function reinitEmpty(){
   }
 }
 /* ---- plan: stages and lighter weeks ---- */
+/* a person's own plan (plans/user1.json in gym-log): dated phases, each with its own days. Without one, the general stages apply. */
+function phaseFor(date){
+  const L=(store.plan&&store.plan.phases)||[]; const p=L.find(x=>date>=x.from && date<=x.to); if(!p) return null;
+  const n=planWeek(p.from,p.to), w=planWeek(p.from,date); return {...p, phase:true, week:w, weeks:n};
+}
+/* this week's distance for a run that has one per week of the phase */
+function kmFor(ex, date){ const p=Array.isArray(ex.km)&&phaseFor(date||localISO()); const k=p&&ex.km[Math.min(p.week,ex.km.length)-1]; return k||null; }
+const kmText=k=>`${String(k).replace(".",",")} km`;
+function planLabel(ps){ return ps.stage.phase ? `${ps.stage.name} · week ${ps.stage.week} of ${ps.stage.weeks}` : `Week ${ps.week} · ${ps.stage.name} · ${ps.stage.zh}`; }
+function nextPhase(){ const L=(store.plan&&store.plan.phases)||[], t=localISO(); return L.find(x=>x.from>t)||null; }
+function planOverviewHTML(){
+  const L=(store.plan&&store.plan.phases)||[]; if(!L.length) return ""; const t=localISO();
+  return `<div class="card"><h2 class="sec">Your 2027 plan</h2><p class="sub">Goal: ${esc(store.plan.goal.name.toLowerCase())}, ${esc(niceDate(store.plan.goal.date))} (change it when the race date is confirmed).</p>${L.map(p=>{ const r=p.days.flatMap(d=>d.exercises).find(e=>e.id==="long_run"); const on=t>=p.from&&t<=p.to;
+    return `<details class="phase"${on?" open":""}><summary><b>${esc(p.name)}</b><span class="sub">${esc(niceDate(p.from))} – ${esc(niceDate(p.to))}</span></summary><p>${esc(p.note)}</p><ul>${p.days.map(d=>`<li><b>${esc(d.when)}</b> ${esc(d.name)}</li>`).join("")}</ul>${r?`<p class="sub">Long run by week: ${r.km.map(k=>String(k).replace(".",",")).join(", ")} km</p>`:""}</details>`; }).join("")}</div>`;
+}
 function planStart(){ const pr=store.profile||{}; if(pr.planStart) return pr.planStart; const ds=store.logs.map(r=>r.date).filter(Boolean).sort(); return weekStart(ds[0]||localISO()); }
 function planState(){
-  const pr=store.profile||{}, today=localISO(), start=planStart(), week=Math.max(1,planWeek(start,today)), stage=stageFor(week);
+  const pr=store.profile||{}, today=localISO(), start=planStart(), week=Math.max(1,planWeek(start,today)), stage=phaseFor(today)||stageFor(week);
   const active = !!(pr.deloadUntil && today<=pr.deloadUntil && pr.lastDeload && today>=pr.lastDeload);
   const lastRef = pr.lastDeload && pr.lastDeload>start ? pr.lastDeload : start;
   const weeksSinceLast = Math.max(0, planWeek(lastRef,today)-1);
@@ -1184,7 +1204,7 @@ async function savePlanFields(patch, okMsg){
   }catch(e){ toast(navigator.onLine? e.message : "No connection. Try again with signal."); return false; }
 }
 function addDays(iso,n){ const d=new Date(iso+"T12:00:00"); d.setDate(d.getDate()+n); return localISO(d); }
-function stageChangeText(st){ const m=st.settings.main, c=st.settings.cardio;
+function stageChangeText(st){ if(st.phase) return st.note; const m=st.settings.main, c=st.settings.cardio;
   return `Main upper-body lifts ${m.sets} × ${m.repMin}–${m.repMax}, lateral raise ${st.settings.lateral} sets, easy run ${c.easy_run} min, ${c.interval_run} interval rounds. Legs stay the same.`; }
 async function applyStageNow(){
   const ps=planState(); const st=ps.stage; if(!store.routines) return;
@@ -1192,7 +1212,7 @@ async function applyStageNow(){
   try{
     const p=paths(cfg.user); const cur=await ghGet(p.routines);
     await ghPut(`routines/${cfg.user}-backup-${ps.today}.json`, JSON.stringify(store.routines,null,2)+"\n", (await ghGet(`routines/${cfg.user}-backup-${ps.today}.json`))?.sha, `${USERS[cfg.user]}: back up routine before ${st.name}`);
-    const next=applyStage(store.routines, st.settings);
+    const next=st.phase ? {...store.routines, days:JSON.parse(JSON.stringify(st.days))} : applyStage(store.routines, st.settings);
     store.routinesSha=await ghPut(p.routines, JSON.stringify(next,null,2)+"\n", cur?cur.sha:undefined, `${USERS[cfg.user]}: start ${st.name}`);
     store.routines=next; saveCache(); edit=null; draft=null; draftDay=null;
     await savePlanFields({stageApplied:st.id, stageSnoozeUntil:""}, `${st.name} loaded. Your old routine is backed up in gym-log.`);
@@ -1211,7 +1231,7 @@ function planBanners(ps){
   let h="";
   if(ps.active) h+=`<div class="banner calm"><b>Lighter week until ${esc(niceDate(ps.pr.deloadUntil))}</b><p>Half the sets at about 80% of your usual weights. Runs easy, no intervals. Your workouts are already adjusted.</p><button class="btn small" data-act="deloadend">End it early</button></div>`;
   else if(ps.advice.due) h+=`<div class="banner warn"><b>Time for a lighter week?</b><p>It's been ${ps.weeksSinceLast} weeks of training, and: ${esc(ps.signs.join("; "))}. A lighter week now helps you come back stronger.</p><div class="bbtns"><button class="btn small primary" data-act="deloadstart">Start lighter week</button><button class="btn small" data-act="deloadlater">Not now</button></div></div>`;
-  if(ps.stageDue && !ps.active) h+=`<div class="banner"><b>Week ${ps.week}: ${esc(ps.stage.name)} · ${esc(ps.stage.zh)}</b><p>${esc(stageChangeText(ps.stage))}</p><div class="bbtns"><button class="btn small primary" data-act="stageapply">Update my routine</button><button class="btn small" data-act="stagelater">Not now</button></div></div>`;
+  if(ps.stageDue && !ps.active) h+=`<div class="banner"><b>${ps.stage.phase?`New: ${esc(ps.stage.name)}`:`Week ${ps.week}: ${esc(ps.stage.name)} · ${esc(ps.stage.zh)}`}</b><p>${esc(stageChangeText(ps.stage))}</p><div class="bbtns"><button class="btn small primary" data-act="stageapply">Update my routine</button><button class="btn small" data-act="stagelater">Not now</button></div></div>`;
   return h;
 }
 
@@ -1477,7 +1497,7 @@ function slotFor(ex){
   const day=dayById(draftDay); if(!day) return null;
   return day.exercises.find(e=>e.id===ex.id || (draft.swaps && draft.swaps[e.id] && draft.swaps[e.id].id===ex.id)) || null;
 }
-function usualHTML(ex){
+function usualHTML(ex){ if(phaseFor(localISO())) return "";   /* a dated plan chooses the exercises */
   if(!isSwappable(ex)) return "";
   const slot=slotFor(ex); if(!slot || !movementOf(slot)) return "";
   const ids=versionsOf(slot).map(e=>e.id);
@@ -1868,7 +1888,7 @@ function renderSettings(first){
     <p><button class="btn primary" data-act="savecfg" style="width:100%">Connect and sync</button></p>
     <p id="s_msg" class="err" role="alert"></p>
   </div>
-  ${!first&&store.routines?(()=>{ const ps=planState(); return `<div class="card"><h2 class="sec">Plan · 訓練計畫</h2><p class="sub">Now: week ${ps.week} · ${esc(ps.stage.name)}${ps.active?" · lighter week":""}. Stages: weeks 1–6 Foundation, 7–12 Build, 13–15 Sharpen, then Maintain in 6-week blocks.</p>
+  ${!first&&store.routines?(()=>{ const ps=planState(); return `<div class="card"><h2 class="sec">Plan · 訓練計畫</h2><p class="sub">Now: ${esc(planLabel(ps))}${ps.active?" · lighter week":""}.${ps.stage.phase?"":nextPhase()?` Next: ${esc(nextPhase().name)}, from ${esc(niceDate(nextPhase().from))}.`:" Stages: weeks 1–6 Foundation, 7–12 Build, 13–15 Sharpen, then Maintain in 6-week blocks."}</p>
     <label class="f" for="pl_start">Plan started (week 1)</label><input class="t" id="pl_start" type="date" value="${esc(ps.start)}" max="${localISO()}">
     <p><button class="btn" data-act="saveplan" style="width:100%">Save plan start</button></p>
     ${ps.stage.id!==(ps.pr.stageApplied||"foundation")?`<p><button class="btn primary" data-act="stageapply" style="width:100%">Load ${esc(ps.stage.name)} routine</button></p>`:`<p class="sub">Your routine matches this stage.</p>`}</div>`; })():""}
@@ -1934,6 +1954,7 @@ document.addEventListener("click", async ev=>{
   if(a==="bodysave") return saveEditBody(t.dataset.date, t.dataset.k, false);
   if(a==="bodydel"){ if(confirm("Delete this check-in?")) return saveEditBody(t.dataset.date, t.dataset.k, true); return; }
   if(a==="rundone"){ const ex=findEx(t.dataset.ex); const st=(draft.ex[ex.id]=draft.ex[ex.id]||[{kg:0,reps:"",seconds:""}])[0];
+    const wk=kmFor(ex,draft.date); if(wk){ st.km=wk; saveDraft(); renderDay(draftDay); toast("Distance filled in. Add your time to see your pace."); return; }
     st.seconds=(ex.mode==="intervals"?10+(ex.target||6)*3+5:(ex.target||30))*60; if(ex.mode==="intervals") st.reps=ex.target||6; saveDraft(); renderDay(draftDay); return; }
   if(a==="countmode"){ LS.set(cacheKey("count_"+t.dataset.ex), t.dataset.v); const arr=draft.ex[t.dataset.ex]||[]; arr.forEach(x=>{ x.reps=""; x.seconds=""; }); saveDraft(); renderDay(draftDay); return; }
   if(a==="check"){
@@ -1999,7 +2020,13 @@ document.addEventListener("input", ev=>{
 });
 /* remember when you close the first-sessions tips, so they stay closed while you log */
 document.addEventListener("toggle", ev=>{ const d=ev.target; if(d && d.dataset && d.dataset.cue && draft){ draft.tipsClosed=draft.tipsClosed||{}; if(d.open) delete draft.tipsClosed[d.dataset.cue]; else draft.tipsClosed[d.dataset.cue]=true; saveDraft(); } }, true);
-window.addEventListener("hashchange", render);
+/* pages open at the top; only Back (button or swipe) returns to where you were */
+try{ history.scrollRestoration="manual"; }catch(e){}
+const scrollPos={}; let goingBack=false, shownHash=location.hash;
+document.addEventListener("click", e=>{ const b=e.target.closest(".iconbtn[data-go]"); goingBack=!!(b && b.textContent.includes("Back")); }, true);
+if(window.navigation && navigation.addEventListener) navigation.addEventListener("navigate", e=>{ if(e.navigationType==="traverse") goingBack=true; });
+window.addEventListener("scroll", ()=>{ if(location.hash===shownHash) scrollPos[shownHash]=scrollY; }, {passive:true});
+window.addEventListener("hashchange", ()=>{ const y=goingBack?(scrollPos[location.hash]||0):0; goingBack=false; shownHash=location.hash; render(); scrollTo(0,y); });
 
 /* ========= START ========= */
 loadCache().then(()=>{ render(); if(cfg.token){ sync().then(render); } });

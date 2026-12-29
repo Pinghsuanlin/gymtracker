@@ -56,7 +56,13 @@ The app always shows what your number means, next to the weights.
 - Photo names are the exercise id (`plate_loaded_chest_press.jpg`). Replace a file in `gym-log/images` and the app picks up the new one after the next sync.
 - **`library.json`** (in `gym-log`) holds the tips, safety text, weight steps and movement of every built-in exercise. Edit it on GitHub to change them without a new app; entries override the built-in list by `id`.
 
+## Your own plan
+
+A person can have a dated plan in `gym-log/plans/<user>.json`: phases with a start, an end and their own days. When a phase starts, the app offers **Update my routine**; the old routine is backed up. Runs show this week's distance. The home screen lists the whole plan. Without a plan file, the general stages apply as before.
+
 ## Good to know
+
+- Pages open at the top. **Back** returns to where you were in the list.
 
 - **Runs:** log distance, time (minutes or mm:ss) and, optionally, average heart rate; pace and speed are worked out as you type. History and Progress show pace (lower is faster) and kilometres per week.
 - **Time or reps:** timed exercises such as mountain climbers have a Time | Reps switch; your choice is remembered per exercise.
