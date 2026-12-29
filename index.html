@@ -1168,18 +1168,23 @@ function reinitEmpty(){
 /* ---- plan: stages and lighter weeks ---- */
 /* a person's own plan (plans/user1.json in gym-log): dated phases, each with its own days. Without one, the general stages apply. */
 function phaseFor(date){
-  const L=(store.plan&&store.plan.phases)||[]; const p=L.find(x=>date>=x.from && date<=x.to); if(!p) return null;
-  const n=planWeek(p.from,p.to), w=planWeek(p.from,date); return {...p, phase:true, week:w, weeks:n};
+  const L=(store.plan&&store.plan.phases)||[]; const early=(store.profile||{}).stageApplied; let p=L.find(x=>date>=x.from && date<=x.to);
+  /* a phase started ahead of its date counts as week 1 until its first Monday */
+  if(early&&(!p||p.id!==early)){ const e=L.find(x=>x.id===early); if(e&&date<e.from&&date>=addDays(e.from,-14)) p=e; }
+  if(!p) return null;
+  const n=planWeek(p.from,p.to), w=Math.max(1,planWeek(p.from,date)); return {...p, phase:true, week:w, weeks:n};
 }
 /* this week's distance for a run that has one per week of the phase */
 function kmFor(ex, date){ const p=Array.isArray(ex.km)&&phaseFor(date||localISO()); const k=p&&ex.km[Math.min(p.week,ex.km.length)-1]; return k||null; }
 const kmText=k=>`${String(k).replace(".",",")} km`;
 function planLabel(ps){ return ps.stage.phase ? `${ps.stage.name} · week ${ps.stage.week} of ${ps.stage.weeks}` : `Week ${ps.week} · ${ps.stage.name} · ${ps.stage.zh}`; }
 function nextPhase(){ const L=(store.plan&&store.plan.phases)||[], t=localISO(); return L.find(x=>x.from>t)||null; }
+/* the coming phase can be started up to two weeks early */
+function canStart(p){ const t=localISO(), n=nextPhase(); return !!(n&&n.id===p.id&&(store.profile||{}).stageApplied!==p.id&&t>=addDays(p.from,-14)); }
 function planOverviewHTML(){
   const L=(store.plan&&store.plan.phases)||[]; if(!L.length) return ""; const t=localISO();
-  return `<div class="card"><h2 class="sec">Your 2027 plan</h2><p class="sub">Goal: ${esc(store.plan.goal.name.toLowerCase())}, ${esc(niceDate(store.plan.goal.date))} (change it when the race date is confirmed).</p>${L.map(p=>{ const r=p.days.flatMap(d=>d.exercises).find(e=>e.id==="long_run"); const on=t>=p.from&&t<=p.to;
-    return `<details class="phase"${on?" open":""}><summary><b>${esc(p.name)}</b><span class="sub">${esc(niceDate(p.from))} – ${esc(niceDate(p.to))}</span></summary><p>${esc(p.note)}</p><ul>${p.days.map(d=>`<li><b>${esc(d.when)}</b> ${esc(d.name)}</li>`).join("")}</ul>${r?`<p class="sub">Long run by week: ${r.km.map(k=>String(k).replace(".",",")).join(", ")} km</p>`:""}</details>`; }).join("")}</div>`;
+  return `<div class="card"><h2 class="sec">Your 2027 plan</h2><p class="sub">Goal: ${esc(store.plan.goal.name.toLowerCase())}, ${esc(niceDate(store.plan.goal.date))} (change it when the race date is confirmed).</p>${L.map(p=>{ const r=p.days.flatMap(d=>d.exercises).find(e=>e.id==="long_run"); const on=(t>=p.from&&t<=p.to)||canStart(p);
+    return `<details class="phase"${on?" open":""}><summary><b>${esc(p.name)}</b><span class="sub">${esc(niceDate(p.from))} – ${esc(niceDate(p.to))}</span></summary><p>${esc(p.note)}</p><ul>${p.days.map(d=>`<li><b>${esc(d.when)}</b> ${esc(d.name)}${d.exercises.length>1?`<br><span class="sub">${d.exercises.map(e=>esc(e.name)).join(", ")}</span>`:""}</li>`).join("")}</ul>${r?`<p class="sub">Long run by week: ${r.km.map(k=>String(k).replace(".",",")).join(", ")} km</p>`:""}</details>`; }).join("")}</div>`;
 }
 function planStart(){ const pr=store.profile||{}; if(pr.planStart) return pr.planStart; const ds=store.logs.map(r=>r.date).filter(Boolean).sort(); return weekStart(ds[0]||localISO()); }
 function planState(){
@@ -1206,9 +1211,9 @@ async function savePlanFields(patch, okMsg){
 function addDays(iso,n){ const d=new Date(iso+"T12:00:00"); d.setDate(d.getDate()+n); return localISO(d); }
 function stageChangeText(st){ if(st.phase) return st.note; const m=st.settings.main, c=st.settings.cardio;
   return `Main upper-body lifts ${m.sets} × ${m.repMin}–${m.repMax}, lateral raise ${st.settings.lateral} sets, easy run ${c.easy_run} min, ${c.interval_run} interval rounds. Legs stay the same.`; }
-async function applyStageNow(){
-  const ps=planState(); const st=ps.stage; if(!store.routines) return;
-  const btn=document.querySelector('[data-act="stageapply"]'); if(btn){ btn.disabled=true; btn.textContent="Updating…"; }
+async function applyStageNow(pid){
+  const ps=planState(); const f=pid&&((store.plan||{}).phases||[]).find(x=>x.id===pid); const st=f?{...f,phase:true}:ps.stage; if(!store.routines) return;
+  const btn=document.querySelector(pid?`[data-phase="${pid}"]`:'[data-act="stageapply"]'); if(btn){ btn.disabled=true; btn.textContent="Updating…"; }
   try{
     const p=paths(cfg.user); const cur=await ghGet(p.routines);
     await ghPut(`routines/${cfg.user}-backup-${ps.today}.json`, JSON.stringify(store.routines,null,2)+"\n", (await ghGet(`routines/${cfg.user}-backup-${ps.today}.json`))?.sha, `${USERS[cfg.user]}: back up routine before ${st.name}`);
@@ -1231,7 +1236,8 @@ function planBanners(ps){
   let h="";
   if(ps.active) h+=`<div class="banner calm"><b>Lighter week until ${esc(niceDate(ps.pr.deloadUntil))}</b><p>Half the sets at about 80% of your usual weights. Runs easy, no intervals. Your workouts are already adjusted.</p><button class="btn small" data-act="deloadend">End it early</button></div>`;
   else if(ps.advice.due) h+=`<div class="banner warn"><b>Time for a lighter week?</b><p>It's been ${ps.weeksSinceLast} weeks of training, and: ${esc(ps.signs.join("; "))}. A lighter week now helps you come back stronger.</p><div class="bbtns"><button class="btn small primary" data-act="deloadstart">Start lighter week</button><button class="btn small" data-act="deloadlater">Not now</button></div></div>`;
-  if(ps.stageDue && !ps.active) h+=`<div class="banner"><b>${ps.stage.phase?`New: ${esc(ps.stage.name)}`:`Week ${ps.week}: ${esc(ps.stage.name)} · ${esc(ps.stage.zh)}`}</b><p>${esc(stageChangeText(ps.stage))}</p><div class="bbtns"><button class="btn small primary" data-act="stageapply">Update my routine</button><button class="btn small" data-act="stagelater">Not now</button></div></div>`;
+  const nx=nextPhase(); if(nx&&canStart(nx)) h+=`<div class="banner"><b>Your new workouts are ready</b><p>${esc(nx.name)} starts on ${esc(niceDate(nx.from))}. The exercises are listed under “Your 2027 plan” below. You can start them now. Your current routine is backed up first.</p><button class="btn small primary" data-act="stageapply" data-phase="${esc(nx.id)}">Start them now</button></div>`;
+  else if(ps.stageDue && !ps.active) h+=`<div class="banner"><b>${ps.stage.phase?`New: ${esc(ps.stage.name)}`:`Week ${ps.week}: ${esc(ps.stage.name)} · ${esc(ps.stage.zh)}`}</b><p>${esc(stageChangeText(ps.stage))}</p><div class="bbtns"><button class="btn small primary" data-act="stageapply">Update my routine</button><button class="btn small" data-act="stagelater">Not now</button></div></div>`;
   return h;
 }
 
@@ -1970,7 +1976,7 @@ document.addEventListener("click", async ev=>{
   if(a==="equipset") return chooseEquip(t.dataset.ex, t.dataset.v);
   if(a==="equipask"){ askAgain[t.dataset.ex]=true; renderDay(draftDay); return; }
   if(a==="usualno"){ LS.set(cacheKey(`usual_no_${t.dataset.slot}_${t.dataset.id}`), localISO()); renderDay(draftDay); return; }
-  if(a==="stageapply") return applyStageNow();
+  if(a==="stageapply") return applyStageNow(t.dataset.phase);
   if(a==="stagelater"){ await savePlanFields({stageSnoozeUntil:addDays(localISO(),6)}, "OK, I'll remind you next week."); render(); return; }
   if(a==="saveplan"){ const v=$("#pl_start").value; if(!v){ toast("Pick a start date."); return; } await savePlanFields({planStart:weekStart(v)}, "Plan start saved"); renderSettings(false); return; }
   if(a==="today"){ draft.date=localISO(); reinitEmpty(); saveDraft(); renderDay(draftDay); return; }
